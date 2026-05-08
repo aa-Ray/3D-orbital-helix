@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>BENNU · 3D HELIX · OVERVIEW</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; background:#000; overflow:hidden; }
+  canvas {
+    display:block;
+    width:100% !important;
+    height:100% !important;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas.dragging { cursor: grabbing; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const BIENNIAL = [
+  {y:0,    au:1.571402, label:"2026"},
+  {y:1,    au:2.230766},
+  {y:3,    au:1.86094},
+  {y:5,    au:0.346933, label:"2031"},
+  {y:7,    au:2.191514},
+  {y:9,    au:1.938582},
+  {y:11,   au:0.18665,  label:"2037"},
+  {y:13,   au:2.151332},
+  {y:15,   au:1.996342},
+  {y:17,   au:0.117722, label:"2043"},
+  {y:19,   au:2.109531},
+  {y:21,   au:2.045633},
+  {y:23,   au:0.178753, label:"2049"},
+  {y:25,   au:2.064147},
+  {y:27,   au:2.087224},
+  {y:29,   au:0.289826, label:"2055"},
+  {y:31,   au:2.026484},
+  {y:33,   au:2.112345},
+  {y:35,   au:0.347015, label:"2061"},
+  {y:37,   au:1.857159},
+  {y:39,   au:2.233738},
+  {y:41,   au:1.093445},
+  {y:43,   au:1.301232},
+  {y:45,   au:2.286203},
+  {y:47,   au:1.648703},
+  {y:49,   au:0.535609, label:"2075"},
+  {y:51,   au:2.166773},
+  {y:53,   au:2.024648},
+  {y:55,   au:0.361906, label:"2081"},
+  {y:57,   au:1.795126},
+  {y:59,   au:2.255985},
+  {y:61,   au:1.303817},
+  {y:63,   au:0.977573},
+  {y:65,   au:2.238721},
+  {y:67,   au:1.903867},
+  {y:69,   au:0.166885, label:"2095"},
+  {y:71,   au:1.918633},
+  {y:73,   au:2.219775},
+  {y:75,   au:1.094132},
+  {y:77,   au:1.238569},
+  {y:79,   au:2.272467},
+  {y:81,   au:1.771857},
+  {y:83,   au:0.234649, label:"2109"},
+  {y:85,   au:2.046342},
+  {y:87,   au:2.1561},
+  {y:89,   au:0.825199},
+  {y:91,   au:1.497487},
+  {y:93,   au:2.287103},
+  {y:95,   au:1.574719},
+  {y:97,   au:0.602307, label:"2123"},
+  {y:99,   au:2.162236},
+  {y:101,  au:2.048957},
+  {y:103,  au:0.484947, label:"2129"},
+  {y:105,  au:1.734812},
+  {y:107,  au:2.268572},
+  {y:109,  au:1.354564, label:"2135 JAN"},
+  {y:109.58, au:0.086408},
+  {y:109.66, au:0.053537},
+  {y:109.74, au:0.018574},
+  {y:109.77, au:0.008242},
+  {y:109.79, au:0.004847},
+  {y:109.80, au:0.001783, label:"2135 SEP 25\n0.001783 AU\n266,711 KM"}
+];
+
+const TOTAL_YEARS=109.80, TOTAL_TURNS=8.5, MAX_AU=2.35;
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+const dpr=window.devicePixelRatio||1;
+let W,H,cx,cy;
+let pts3d=[];
+
+function resize(){
+  const dw=window.innerWidth,dh=window.innerHeight;
+  canvas.width=dw*dpr; canvas.height=dh*dpr;
+  ctx.scale(dpr,dpr);
+  W=dw; H=dh; cx=W/2; cy=H/2;
+  build3D();
+}
+window.addEventListener('resize',()=>{ ctx.resetTransform(); resize(); });
+
+function XY(){ return Math.min(W,H)*0.44; }
+function ZS(){ return Math.min(W,H)*0.62; }
+
+function build3D(){
+  pts3d=BIENNIAL.map(d=>{
+    const angle=(d.y/TOTAL_YEARS)*TOTAL_TURNS*Math.PI*2;
+    const r=(d.au/MAX_AU)*XY();
+    const z=((d.y/TOTAL_YEARS)*2-1)*ZS()*0.5;
+    return {x3d:r*Math.cos(angle),y3d:r*Math.sin(angle),z3d:z,
+            au:d.au,yr:d.y,label:d.label||null};
+  });
+}
+
+// Projection — auto spin plus drag-controlled orbit view
+const BASE_TILT_X=0.48;
+const ROT_SPD=0.00020;
+const MIN_TILT_X=-1.15;
+const MAX_TILT_X=1.15;
+let rotY=-0.5;
+let tiltX=BASE_TILT_X;
+
+const orbitControl={
+  isDragging:false,
+  pointerId:null,
+  lastX:0,
+  lastY:0,
+  velX:0,
+  velY:0,
+  sensitivityX:0.0085,
+  sensitivityY:0.0085,
+  damping:0.92
+};
+
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+
+canvas.addEventListener('pointerdown',e=>{
+  orbitControl.isDragging=true;
+  orbitControl.pointerId=e.pointerId;
+  orbitControl.lastX=e.clientX;
+  orbitControl.lastY=e.clientY;
+  orbitControl.velX=0;
+  orbitControl.velY=0;
+  canvas.classList.add('dragging');
+  canvas.setPointerCapture(e.pointerId);
+});
+
+canvas.addEventListener('pointermove',e=>{
+  if(!orbitControl.isDragging || e.pointerId!==orbitControl.pointerId) return;
+  const dx=e.clientX-orbitControl.lastX;
+  const dy=e.clientY-orbitControl.lastY;
+  orbitControl.lastX=e.clientX;
+  orbitControl.lastY=e.clientY;
+
+  orbitControl.velX=dx*orbitControl.sensitivityX;
+  orbitControl.velY=dy*orbitControl.sensitivityY;
+
+  rotY+=orbitControl.velX;
+  tiltX=clamp(tiltX+orbitControl.velY,MIN_TILT_X,MAX_TILT_X);
+});
+
+function endDrag(e){
+  if(orbitControl.pointerId!==null && e.pointerId!==orbitControl.pointerId) return;
+  orbitControl.isDragging=false;
+  orbitControl.pointerId=null;
+  canvas.classList.remove('dragging');
+}
+
+canvas.addEventListener('pointerup',endDrag);
+canvas.addEventListener('pointercancel',endDrag);
+canvas.addEventListener('pointerleave',e=>{
+  if(!orbitControl.isDragging) return;
+  if(e.pointerId===orbitControl.pointerId) endDrag(e);
+});
+
+function project(x3d,y3d,z3d){
+  const cosY=Math.cos(rotY),sinY=Math.sin(rotY);
+  const xr= x3d*cosY+z3d*sinY;
+  const yr1=y3d;
+  const zr1=-x3d*sinY+z3d*cosY;
+  const cosX=Math.cos(tiltX),sinX=Math.sin(tiltX);
+  const yr2=yr1*cosX-zr1*sinX;
+  const zr2=yr1*sinX+zr1*cosX;
+  const fov=Math.min(W,H)*1.3;
+  const s=fov/(fov+zr2+Math.min(W,H)*0.65);
+  return {sx:cx+xr*s,sy:cy+yr2*s,depth:zr2,scale:s};
+}
+
+// Catmull-Rom
+function catmull3D(p0,p1,p2,p3,steps=28){
+  const out=[];
+  for(let i=0;i<=steps;i++){
+    const t=i/steps,t2=t*t,t3=t2*t;
+    const f=(a,b,c,d)=>0.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t2+(-a+3*b-3*c+d)*t3);
+    out.push({x3d:f(p0.x3d,p1.x3d,p2.x3d,p3.x3d),
+              y3d:f(p0.y3d,p1.y3d,p2.y3d,p3.y3d),
+              z3d:f(p0.z3d,p1.z3d,p2.z3d,p3.z3d),
+              au:p1.au+(p2.au-p1.au)*(i/steps)});
+  }
+  return out;
+}
+
+// ── UNIFORM speed: pure linear, no easing ──
+const REVEAL_DUR=36000, PAUSE_DUR=4000, CYCLE=REVEAL_DUR+PAUSE_DUR;
+let startTime=null, interpPath=[];
+
+function buildPath(){
+  const all=[];
+  for(let i=0;i<pts3d.length-1;i++){
+    const p0=pts3d[Math.max(i-1,0)],p1=pts3d[i],
+          p2=pts3d[i+1],p3=pts3d[Math.min(i+2,pts3d.length-1)];
+    const seg=catmull3D(p0,p1,p2,p3,30);
+    i===0?all.push(...seg):all.push(...seg.slice(1));
+  }
+  return all;
+}
+
+const stars=Array.from({length:180},()=>({
+  x3d:(Math.random()-0.5)*700,y3d:(Math.random()-0.5)*700,
+  z3d:(Math.random()-0.5)*Math.min(800,window.innerWidth)*0.6,
+  r:Math.random()*0.9+0.2,a:Math.random()*0.35+0.08
+}));
+
+// Earth trail — stores projected screen positions of Earth over time
+const EARTH_TRAIL_MAX=80;
+const earthTrail=[];
+
+function draw(ts){
+  requestAnimationFrame(draw);
+  if(!startTime){ startTime=ts; interpPath=buildPath(); }
+
+  const elapsed=(ts-startTime)%CYCLE;
+  // ── UNIFORM: linear fraction, no easing ──
+  const dataFrac=Math.min(elapsed/REVEAL_DUR,1);
+  const visCount=Math.floor(dataFrac*(interpPath.length-1));
+
+  if(orbitControl.isDragging){
+    orbitControl.velX*=0.75;
+    orbitControl.velY*=0.75;
+  } else {
+    rotY+=ROT_SPD+orbitControl.velX;
+    tiltX=clamp(tiltX+orbitControl.velY,MIN_TILT_X,MAX_TILT_X);
+    orbitControl.velX*=orbitControl.damping;
+    orbitControl.velY*=orbitControl.damping;
+  }
+
+  // Earth current 3D position (always on Z-axis, x=0, y=0)
+  const earthZ=((dataFrac*TOTAL_YEARS/TOTAL_YEARS)*2-1)*ZS()*0.5;
+  const earthProj=project(0,0,earthZ);
+
+  ctx.save();
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,W,H);
+
+  // Stars
+  stars.forEach(s=>{
+    const p=project(s.x3d,s.y3d,s.z3d);
+    ctx.beginPath(); ctx.arc(p.sx,p.sy,s.r*p.scale,0,Math.PI*2);
+    ctx.fillStyle=`rgba(255,255,255,${s.a*0.7})`; ctx.fill();
+  });
+
+  // Z-axis (time rod)
+  {
+    const zs=ZS()*0.5;
+    const top=project(0,0,-zs),bot=project(0,0,zs);
+    ctx.beginPath(); ctx.moveTo(top.sx,top.sy); ctx.lineTo(bot.sx,bot.sy);
+    ctx.strokeStyle='rgba(255,255,255,0.06)'; ctx.lineWidth=1;
+    ctx.setLineDash([4,8]); ctx.stroke(); ctx.setLineDash([]);
+    [[0,"2026",0.28],[0.5,"2080",0.18],[1,"2135",0.35]].forEach(([f,lbl,a])=>{
+      const z=(f*2-1)*zs;
+      const p=project(0,0,z),t=project(14,0,z);
+      ctx.beginPath(); ctx.moveTo(p.sx,p.sy); ctx.lineTo(t.sx,t.sy);
+      ctx.strokeStyle=`rgba(255,255,255,${a*0.6})`; ctx.lineWidth=0.8; ctx.stroke();
+      ctx.font='9px Courier New'; ctx.fillStyle=`rgba(255,255,255,${a})`;
+      ctx.fillText(lbl,t.sx+4,t.sy+3);
+    });
+  }
+
+  // ── Earth: glowing dot moving along Z-axis with trail ──
+  earthTrail.push({sx:earthProj.sx, sy:earthProj.sy});
+  if(earthTrail.length>EARTH_TRAIL_MAX) earthTrail.shift();
+
+  earthTrail.forEach((pt,i)=>{
+    const a=(i/earthTrail.length)*0.45;
+    ctx.beginPath(); ctx.arc(pt.sx,pt.sy,2,0,Math.PI*2);
+    ctx.fillStyle=`rgba(80,160,255,${a})`; ctx.fill();
+  });
+
+  const pb2=0.5+0.5*Math.sin(ts*0.002);
+  const eGrd=ctx.createRadialGradient(earthProj.sx,earthProj.sy,0,earthProj.sx,earthProj.sy,22);
+  eGrd.addColorStop(0,`rgba(80,160,255,${0.5+pb2*0.2})`);
+  eGrd.addColorStop(0.5,'rgba(40,100,220,0.2)');
+  eGrd.addColorStop(1,'rgba(20,60,180,0)');
+  ctx.beginPath(); ctx.arc(earthProj.sx,earthProj.sy,22,0,Math.PI*2);
+  ctx.fillStyle=eGrd; ctx.fill();
+  ctx.beginPath(); ctx.arc(earthProj.sx,earthProj.sy,6+pb2*1.5,0,Math.PI*2);
+  ctx.fillStyle='rgba(140,210,255,0.95)'; ctx.fill();
+  ctx.font='9px Courier New'; ctx.fillStyle='rgba(140,210,255,0.6)';
+  ctx.fillText('EARTH',earthProj.sx+10,earthProj.sy-5);
+
+  // ── Bennu helix (depth-sorted) ──
+  const segs=[];
+  for(let i=1;i<=visCount;i++){
+    const pa=interpPath[i-1],pb=interpPath[i];
+    const a=project(pa.x3d,pa.y3d,pa.z3d),b=project(pb.x3d,pb.y3d,pb.z3d);
+    const frac=i/interpPath.length;
+    const af=Math.max(0,(frac-0.93)/0.07);
+    const g=Math.round(255-af*155),bch=Math.round(255-af*200);
+    const dA=clamp(0.3+(Math.min(W,H)*0.4-(a.depth+b.depth)/2)/(Math.min(W,H)*2),0.15,0.9);
+    segs.push({ax:a.sx,ay:a.sy,bx:b.sx,by:b.sy,
+      color:`rgba(255,${g},${bch},${dA*(0.55+af*0.35)})`,depth:(a.depth+b.depth)/2});
+  }
+  segs.sort((a,b)=>a.depth-b.depth);
+  ctx.lineWidth=1.8;
+  segs.forEach(s=>{
+    ctx.beginPath(); ctx.moveTo(s.ax,s.ay); ctx.lineTo(s.bx,s.by);
+    ctx.strokeStyle=s.color; ctx.stroke();
+  });
+
+  // Bennu data dots + labels
+  pts3d.forEach((p,i)=>{
+    if(i/(pts3d.length-1)>dataFrac) return;
+    const proj=project(p.x3d,p.y3d,p.z3d);
+    const isClose=p.au<0.5,isVC=p.au<0.05;
+    const dF=clamp(0.25+(Math.min(W,H)*0.35-proj.depth)/(Math.min(W,H)*0.7),0.15,1);
+    const dotR=(isVC?5:isClose?3.5:2)*proj.scale;
+    if(isVC){
+      const dg=ctx.createRadialGradient(proj.sx,proj.sy,0,proj.sx,proj.sy,14*proj.scale);
+      dg.addColorStop(0,'rgba(255,180,60,0.95)'); dg.addColorStop(1,'rgba(255,100,0,0)');
+      ctx.beginPath(); ctx.arc(proj.sx,proj.sy,14*proj.scale,0,Math.PI*2); ctx.fillStyle=dg; ctx.fill();
+      ctx.beginPath(); ctx.arc(proj.sx,proj.sy,5*proj.scale,0,Math.PI*2); ctx.fillStyle='#fff'; ctx.fill();
+    } else {
+      ctx.beginPath(); ctx.arc(proj.sx,proj.sy,dotR,0,Math.PI*2);
+      ctx.fillStyle=isClose?`rgba(255,200,100,${0.9*dF})`:`rgba(255,255,255,${0.4*dF})`; ctx.fill();
+    }
+    if(p.label){
+      const lines=p.label.split('\n');
+      ctx.textAlign=proj.sx>cx?'left':'right';
+      const ox=proj.sx>cx?10:-10;
+      lines.forEach((ln,li)=>{
+        ctx.font=`${isVC&&li===0?10:9}px Courier New`;
+        ctx.fillStyle=isVC?`rgba(255,210,100,${dF*0.95})`:isClose?`rgba(255,185,80,${dF*0.9})`:`rgba(255,255,255,${dF*0.42})`;
+        ctx.fillText(ln,proj.sx+ox,proj.sy+(li-(lines.length-1)/2)*12);
+      });
+      ctx.textAlign='left';
+    }
+  });
+
+  // 2135 endpoint pulse
+  if(dataFrac>0.97){
+    const last=pts3d[pts3d.length-1];
+    const p=project(last.x3d,last.y3d,last.z3d);
+    const pulse=0.5+0.5*Math.sin(ts*0.004);
+    const grd=ctx.createRadialGradient(p.sx,p.sy,0,p.sx,p.sy,24*p.scale);
+    grd.addColorStop(0,`rgba(255,200,80,${0.6+pulse*0.35})`);
+    grd.addColorStop(0.5,'rgba(255,120,30,0.3)');
+    grd.addColorStop(1,'rgba(255,80,0,0)');
+    ctx.beginPath(); ctx.arc(p.sx,p.sy,24*p.scale,0,Math.PI*2); ctx.fillStyle=grd; ctx.fill();
+    ctx.beginPath(); ctx.arc(p.sx,p.sy,6*p.scale,0,Math.PI*2); ctx.fillStyle='#fff'; ctx.fill();
+  }
+
+  // Bottom orbital plane ghost
+  {
+    const xs=XY(),zb=ZS()*0.5,N=32;
+    ctx.beginPath();
+    for(let i=0;i<=N;i++){
+      const a=i/N*Math.PI*2,p=project(xs*Math.cos(a),xs*Math.sin(a),zb);
+      i===0?ctx.moveTo(p.sx,p.sy):ctx.lineTo(p.sx,p.sy);
+    }
+    ctx.strokeStyle='rgba(255,255,255,0.04)'; ctx.lineWidth=0.8; ctx.stroke();
+    [-0.7,0,0.7].forEach(f=>{
+      const a3=project(f*xs,-xs,zb),b3=project(f*xs,xs,zb);
+      const c3=project(-xs,f*xs,zb),d3=project(xs,f*xs,zb);
+      ctx.beginPath(); ctx.moveTo(a3.sx,a3.sy); ctx.lineTo(b3.sx,b3.sy);
+      ctx.strokeStyle='rgba(255,255,255,0.03)'; ctx.lineWidth=0.6; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(c3.sx,c3.sy); ctx.lineTo(d3.sx,d3.sy);
+      ctx.strokeStyle='rgba(255,255,255,0.03)'; ctx.stroke();
+    });
+  }
+
+  ctx.font='11px Courier New'; ctx.fillStyle='rgba(255,255,255,0.2)';
+  ctx.fillText('101955 BENNU · 2026—2135 · 3D ORBITAL HELIX', 20, 28);
+  ctx.font='9px Courier New'; ctx.fillStyle='rgba(255,255,255,0.08)';
+  ctx.fillText('X·Y = orbital plane (AU)   Z = time   BLUE = EARTH   WHITE/AMBER = BENNU', 20, 44);
+  ctx.fillText('DRAG TO ORBIT VIEW', 20, 60);
+
+  ctx.restore();
+}
+
+resize();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
